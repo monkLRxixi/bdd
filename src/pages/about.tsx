@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowUpRight,
@@ -9,9 +10,10 @@ import {
   Sparkles,
 } from "lucide-react";
 
+import { PageHeader, PageShell } from "@/components/common/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { riseItem, staggerContainer } from "@/lib/motion";
 
 const VERSION = __APP_VERSION__;
 const REPO = "https://github.com/monkLRxixi/bdd";
@@ -41,7 +43,7 @@ const stack = [
   { layer: "桌面壳", value: "Tauri 2" },
   { layer: "前端", value: "React 19 · TypeScript · React Router 7" },
   { layer: "状态", value: "Zustand 5" },
-  { layer: "界面", value: "shadcn/ui · Tailwind CSS 4 · Lucide" },
+  { layer: "界面", value: "shadcn/ui · Tailwind CSS 4 · Motion" },
   { layer: "后端", value: "Rust · reqwest (rustls) · tokio" },
   { layer: "媒体", value: "ffmpeg（DASH 合并）" },
 ];
@@ -51,6 +53,7 @@ const credits = [
   { name: "React", href: "https://react.dev/" },
   { name: "shadcn/ui", href: "https://ui.shadcn.com/" },
   { name: "Tailwind CSS", href: "https://tailwindcss.com/" },
+  { name: "Motion", href: "https://motion.dev/" },
   { name: "Lucide", href: "https://lucide.dev/" },
   { name: "ffmpeg", href: "https://ffmpeg.org/" },
 ];
@@ -112,17 +115,17 @@ function LinkRow({
 
 export function AboutPage() {
   return (
-    <div className="mx-auto w-full max-w-[900px] px-6 py-8 sm:px-10">
-      <header>
-        <h1 className="text-[22px] font-semibold tracking-tight">关于</h1>
-        <p className="mt-1 text-xs text-muted-foreground">
-          应用信息、技术栈与开源致谢。
-        </p>
-      </header>
+    <PageShell>
+      <PageHeader title="关于" description="应用信息、技术栈与开源致谢。" />
 
-      <div className="mt-6 space-y-4">
-        <Card className="gap-0 py-0">
-          <CardContent className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center">
+      <motion.div
+        variants={staggerContainer(0.06, 0.04)}
+        initial="initial"
+        animate="animate"
+        className="mt-6 space-y-4"
+      >
+        <motion.section variants={riseItem} className="surface-card p-5 sm:p-6">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
             <img
               src="/bdd-icon.png"
               alt="BiliDown"
@@ -151,7 +154,7 @@ export function AboutPage() {
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Sparkles className="size-3.5 text-primary" />
-                  深浅主题 · 无边框窗口
+                  多主题 · 可开关动画 · 无边框窗口
                 </span>
               </div>
             </div>
@@ -163,83 +166,73 @@ export function AboutPage() {
               <Code2 />
               查看源码
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </motion.section>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Card className="gap-0 py-0">
-            <CardContent className="space-y-3 p-5">
-              <SectionTitle icon={<Sparkles className="size-3.5" />}>
-                技术栈
-              </SectionTitle>
-              <div className="space-y-2 border-t border-border/70 pt-3">
-                {stack.map((item) => (
-                  <div
-                    key={item.layer}
-                    className="flex items-start justify-between gap-4 text-xs"
-                  >
-                    <span className="shrink-0 text-muted-foreground">
-                      {item.layer}
-                    </span>
-                    <span className="text-right">{item.value}</span>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="gap-0 py-0">
-            <CardContent className="space-y-3 p-5">
-              <SectionTitle icon={<Code2 className="size-3.5" />}>
-                链接
-              </SectionTitle>
-              <div className="-mx-2 space-y-0.5 border-t border-border/70 pt-2">
-                {links.map((link) => (
-                  <LinkRow key={link.label} {...link} />
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card className="gap-0 py-0">
-          <CardContent className="space-y-3 p-5">
-            <SectionTitle icon={<Heart className="size-3.5" />}>
-              致谢
+          <motion.section variants={riseItem} className="surface-card p-5">
+            <SectionTitle icon={<Sparkles className="size-3.5" />}>
+              技术栈
             </SectionTitle>
-            <div className="flex flex-wrap gap-1.5 border-t border-border/70 pt-3">
-              {credits.map((item) => (
-                <button
-                  key={item.name}
-                  type="button"
-                  onClick={() => void openExternal(item.href)}
-                  className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            <div className="mt-3 space-y-2 border-t border-border/60 pt-3">
+              {stack.map((item) => (
+                <div
+                  key={item.layer}
+                  className="flex items-start justify-between gap-4 text-xs"
                 >
-                  {item.name}
-                  <ArrowUpRight className="size-3 opacity-60" />
-                </button>
+                  <span className="shrink-0 text-muted-foreground">
+                    {item.layer}
+                  </span>
+                  <span className="text-right">{item.value}</span>
+                </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </motion.section>
 
-        <Card className="gap-0 py-0">
-          <CardContent className="flex gap-3 p-5">
-            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <div className="space-y-1.5">
-              <p className="text-[13px] font-medium">合规与隐私</p>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                本项目仅用于个人学习、技术研究与备份场景，请勿用于商业分发、
-                批量抓取或绕过付费墙。所有视频版权归原作者及哔哩哔哩所有。
-              </p>
-              <p className="text-[11px] leading-relaxed text-muted-foreground/80">
-                Cookie、设置与下载记录均存放在本机应用数据目录，
-                不会上传到任何服务器；退出登录会清除会话。
-              </p>
+          <motion.section variants={riseItem} className="surface-card p-5">
+            <SectionTitle icon={<Code2 className="size-3.5" />}>
+              链接
+            </SectionTitle>
+            <div className="-mx-2 mt-2 space-y-0.5 border-t border-border/60 pt-2">
+              {links.map((link) => (
+                <LinkRow key={link.label} {...link} />
+              ))}
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          </motion.section>
+        </div>
+
+        <motion.section variants={riseItem} className="surface-card p-5">
+          <SectionTitle icon={<Heart className="size-3.5" />}>致谢</SectionTitle>
+          <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border/60 pt-3">
+            {credits.map((item) => (
+              <button
+                key={item.name}
+                type="button"
+                onClick={() => void openExternal(item.href)}
+                className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {item.name}
+                <ArrowUpRight className="size-3 opacity-60" />
+              </button>
+            ))}
+          </div>
+        </motion.section>
+
+        <motion.section variants={riseItem} className="surface-card flex gap-3 p-5">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="space-y-1.5">
+            <p className="text-[13px] font-medium">合规与隐私</p>
+            <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+              本项目仅用于个人学习、技术研究与备份场景，请勿用于商业分发、
+              批量抓取或绕过付费墙。所有视频版权归原作者及哔哩哔哩所有。
+            </p>
+            <p className="text-[11.5px] leading-relaxed text-muted-foreground/80">
+              Cookie、设置与下载记录均存放在本机应用数据目录，
+              不会上传到任何服务器；退出登录会清除会话。
+            </p>
+          </div>
+        </motion.section>
+      </motion.div>
 
       <footer className="mt-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 pt-4 text-[11px] text-muted-foreground/70">
         <span>BiliDown {VERSION}</span>
@@ -248,6 +241,6 @@ export function AboutPage() {
         <span aria-hidden>·</span>
         <span>仅供个人学习与备份使用</span>
       </footer>
-    </div>
+    </PageShell>
   );
 }

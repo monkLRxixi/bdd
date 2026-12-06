@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
+import { isTauri } from "@/lib/tauri";
 import type { Settings } from "@/lib/types";
 
 const fallback: Settings = {
@@ -27,6 +28,11 @@ export const useSettingsStore = create<SettingsStore>()((set) => ({
   loaded: false,
 
   load: async () => {
+    // Browser previews have no backend; fall back silently.
+    if (!isTauri) {
+      set({ loaded: true });
+      return fallback;
+    }
     try {
       const settings = await api.getSettings();
       set({ settings, loaded: true });
@@ -41,40 +47,4 @@ export const useSettingsStore = create<SettingsStore>()((set) => ({
     await api.saveSettings(settings);
     set({ settings, loaded: true });
   },
-}));
-
-type Theme = "light" | "dark";
-
-function initialTheme(): Theme {
-  const stored = localStorage.getItem("bilidown-theme");
-  if (stored === "light" || stored === "dark") return stored;
-  return "light";
-}
-
-function applyTheme(theme: Theme) {
-  document.documentElement.classList.toggle("dark", theme === "dark");
-  localStorage.setItem("bilidown-theme", theme);
-}
-
-interface UiStore {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
-}
-
-const startTheme = initialTheme();
-applyTheme(startTheme);
-
-export const useUiStore = create<UiStore>()((set) => ({
-  theme: startTheme,
-  setTheme: (theme) => {
-    applyTheme(theme);
-    set({ theme });
-  },
-  toggleTheme: () =>
-    set((state) => {
-      const theme = state.theme === "light" ? "dark" : "light";
-      applyTheme(theme);
-      return { theme };
-    }),
 }));

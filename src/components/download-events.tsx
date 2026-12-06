@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import type { DownloadProgress } from "@/lib/types";
 import { playCompleteSound } from "@/lib/sound";
+import { isTauri } from "@/lib/tauri";
 import { useDownloadStore } from "@/stores/downloads";
 import { useSettingsStore } from "@/stores/settings";
 
@@ -12,6 +13,8 @@ import { useSettingsStore } from "@/stores/settings";
  */
 export function DownloadEvents() {
   useEffect(() => {
+    if (!isTauri) return;
+
     let dispose: (() => void) | undefined;
     let disposed = false;
 

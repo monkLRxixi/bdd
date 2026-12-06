@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { api, errorText } from "@/lib/api";
+import { isTauri } from "@/lib/tauri";
 import type { UserInfo } from "@/lib/types";
 
 interface AuthStore {
@@ -16,6 +17,8 @@ export const useAuthStore = create<AuthStore>()((set) => ({
   loading: false,
 
   refresh: async () => {
+    // Browser previews have no backend to talk to.
+    if (!isTauri) return;
     set({ loading: true });
     try {
       const user = await api.loginState();
