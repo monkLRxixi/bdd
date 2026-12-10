@@ -9,9 +9,9 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 use bilibili_down_lib::AppState;
 use bilibili_down_lib::bili;
@@ -107,7 +107,7 @@ async fn downloads_dash_and_merges() {
         source_url: String::new(),
     };
 
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = CancellationToken::new();
     let out = download::run_headless(state, request, cancel)
         .await
         .expect("download should succeed");
@@ -151,7 +151,7 @@ async fn downloads_audio_only() {
         source_url: String::new(),
     };
 
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = CancellationToken::new();
     let out = download::run_headless(state, request, cancel)
         .await
         .expect("audio download should succeed");
@@ -195,7 +195,7 @@ async fn downloads_cover_only() {
         source_url: String::new(),
     };
 
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = CancellationToken::new();
     let out = download::run_headless(state, request, cancel)
         .await
         .expect("cover download should succeed");

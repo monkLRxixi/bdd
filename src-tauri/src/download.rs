@@ -1,18 +1,22 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
 use crate::bili;
 use crate::settings::Settings;
 
 pub const CANCELED: &str = "__canceled__";
+static OUTPUT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn default_kind() -> String {
     "video".to_string()
@@ -120,7 +124,7 @@ pub fn sanitize(name: &str) -> String {
 }
 
 fn unique_path(path: PathBuf) -> PathBuf {
-    if !path.exists() {
+    if path.symlink_metadata().is_err() {
         return path;
     }
     let parent = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -132,13 +136,68 @@ fn unique_path(path: PathBuf) -> PathBuf {
         .extension()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "mp4".to_string());
-    for index in 1..1000 {
+    let mut index = 1_u64;
+    loop {
         let candidate = parent.join(format!("{stem} ({index}).{ext}"));
-        if !candidate.exists() {
+        if candidate.symlink_metadata().is_err() {
             return candidate;
         }
+        index += 1;
     }
-    path
+}
+
+async fn until_canceled<T>(
+    cancel: &CancellationToken,
+    operation: impl Future<Output = T>,
+) -> Result<T, String> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(CANCELED.to_string()),
+        result = operation => Ok(result),
+    }
+}
+
+pub(crate) async fn acquire_download_slot<'a>(
+    semaphore: &'a Semaphore,
+    cancel: &CancellationToken,
+) -> Result<SemaphorePermit<'a>, &'static str> {
+    until_canceled(cancel, semaphore.acquire())
+        .await
+        .map_err(|_| CANCELED)?
+        .map_err(|_| "下载队列不可用")
+}
+
+async fn publish(
+    source: &Path,
+    path: PathBuf,
+    cancel: &CancellationToken,
+) -> Result<PathBuf, String> {
+    let _guard = until_canceled(cancel, OUTPUT_LOCK.lock()).await?;
+    let dest = unique_path(path);
+    tokio::fs::rename(source, &dest)
+        .await
+        .map_err(|e| format!("保存文件失败: {e}"))?;
+    Ok(dest)
+}
+
+fn address_error(status: reqwest::StatusCode) -> String {
+    use reqwest::StatusCode;
+
+    match status {
+        StatusCode::NOT_FOUND | StatusCode::GONE => {
+            format!("下载地址已不可用（HTTP {status}），请返回首页重新解析视频")
+        }
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            format!("下载地址拒绝访问（HTTP {status}），请检查登录状态和视频访问权限")
+        }
+        StatusCode::TOO_MANY_REQUESTS => {
+            format!("下载请求受到限制（HTTP {status}），请稍后再试")
+        }
+        status if status.is_server_error() => {
+            format!("下载服务暂时不可用（HTTP {status}），请稍后再试")
+        }
+        _ => format!("HTTP {status}"),
+    }
 }
 
 fn ffmpeg_bin(settings: &Settings) -> String {
@@ -162,33 +221,34 @@ async fn download_stream(
     state: &AppState,
     urls: &[String],
     dest: &Path,
-    cancel: &AtomicBool,
+    cancel: &CancellationToken,
     rep: &Reporter,
     phase: &str,
     from: f64,
     to: f64,
 ) -> Result<u64, String> {
     if urls.is_empty() {
-        return Err("下载地址为空".to_string());
+        return Err("没有可用的下载地址，请返回首页重新解析视频".to_string());
     }
 
     let mut last_error = String::from("下载失败");
     for (index, url) in urls.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Err(CANCELED.to_string());
         }
         let attempt = async {
-            let resp = state
+            let request = state
                 .http
                 .get(url)
                 .header("Referer", "https://www.bilibili.com")
                 .header("Cookie", bili::cookie_header(state))
-                .send()
-                .await
-                .map_err(|e| format!("连接失败: {e}"))?;
+                .send();
+            let resp = until_canceled(cancel, request)
+                .await?
+                .map_err(|e| format!("连接失败: {}", e.without_url()))?;
 
             if !resp.status().is_success() {
-                return Err(format!("HTTP {}", resp.status()));
+                return Err(address_error(resp.status()));
             }
 
             let total = resp.content_length().unwrap_or(0);
@@ -200,42 +260,42 @@ async fn download_stream(
             let mut last_tick = Instant::now();
             let mut last_bytes: u64 = 0;
 
-            while let Some(chunk) = stream.next().await {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(CANCELED.to_string());
-                }
-                let chunk = chunk.map_err(|e| format!("下载中断: {e}"))?;
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|e| format!("写入文件失败: {e}"))?;
-                received += chunk.len() as u64;
+            let transfer = async {
+                while let Some(chunk) = until_canceled(cancel, stream.next()).await? {
+                    let chunk = chunk.map_err(|e| format!("下载中断: {}", e.without_url()))?;
+                    file.write_all(&chunk)
+                        .await
+                        .map_err(|e| format!("写入文件失败: {e}"))?;
+                    received += chunk.len() as u64;
 
-                if last_tick.elapsed() >= Duration::from_millis(160) {
-                    let seconds = last_tick.elapsed().as_secs_f64().max(0.001);
-                    let speed = ((received - last_bytes) as f64 / seconds) as u64;
-                    let percent = if total > 0 {
-                        from + (to - from) * (received as f64 / total as f64)
-                    } else {
-                        from
-                    };
-                    rep.emit(
-                        "downloading",
-                        phase,
-                        received,
-                        total,
-                        percent,
-                        speed,
-                        "",
-                        None,
-                    );
-                    last_tick = Instant::now();
-                    last_bytes = received;
+                    if last_tick.elapsed() >= Duration::from_millis(160) {
+                        let seconds = last_tick.elapsed().as_secs_f64().max(0.001);
+                        let speed = ((received - last_bytes) as f64 / seconds) as u64;
+                        let percent = if total > 0 {
+                            from + (to - from) * (received as f64 / total as f64)
+                        } else {
+                            from
+                        };
+                        rep.emit(
+                            "downloading",
+                            phase,
+                            received,
+                            total,
+                            percent,
+                            speed,
+                            "",
+                            None,
+                        );
+                        last_tick = Instant::now();
+                        last_bytes = received;
+                    }
                 }
+                Ok::<(), String>(())
             }
-
-            file.flush()
-                .await
-                .map_err(|e| format!("写入文件失败: {e}"))?;
+            .await;
+            let flushed = file.flush().await;
+            transfer?;
+            flushed.map_err(|e| format!("写入文件失败: {e}"))?;
             rep.emit(
                 "downloading",
                 phase,
@@ -252,10 +312,12 @@ async fn download_stream(
 
         match attempt {
             Ok(bytes) => return Ok(bytes),
-            Err(err) if err == CANCELED => return Err(err),
             Err(err) => {
-                last_error = format!("{err}（第 {} 个地址）", index + 1);
                 let _ = tokio::fs::remove_file(dest).await;
+                if err == CANCELED || cancel.is_cancelled() {
+                    return Err(CANCELED.to_string());
+                }
+                last_error = format!("{err}（第 {} 个地址）", index + 1);
             }
         }
     }
@@ -263,35 +325,70 @@ async fn download_stream(
     Err(last_error)
 }
 
-async fn fetch_cover(state: &AppState, url: &str, dest: &Path) -> Result<(), String> {
-    let resp = state
+async fn fetch_cover(
+    state: &AppState,
+    url: &str,
+    dest: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    let request = state
         .http
         .get(url)
         .header("Referer", "https://www.bilibili.com")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+        .send();
+    let resp = until_canceled(cancel, request)
+        .await?
+        .map_err(|e| e.without_url().to_string())?;
     if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
+        return Err(address_error(resp.status()));
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let bytes = until_canceled(cancel, resp.bytes())
+        .await?
+        .map_err(|e| e.without_url().to_string())?;
     tokio::fs::write(dest, &bytes)
         .await
         .map_err(|e| format!("写入封面失败: {e}"))
 }
 
-async fn run_ffmpeg(settings: &Settings, args: &[String]) -> Result<(), String> {
+async fn run_ffmpeg(
+    settings: &Settings,
+    args: &[String],
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err(CANCELED.to_string());
+    }
     let bin = ffmpeg_bin(settings);
     let mut cmd = tokio::process::Command::new(&bin);
-    cmd.args(args);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     hide_console(&mut cmd);
 
-    let output = cmd
-        .output()
-        .await
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("无法启动 ffmpeg（{bin}）：{e}\n请在设置中填写正确的 ffmpeg 路径"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut stderr = child.stderr.take().ok_or("无法读取 ffmpeg 的错误输出")?;
+    let mut errors = Vec::new();
+    let result = until_canceled(cancel, async {
+        tokio::try_join!(child.wait(), stderr.read_to_end(&mut errors))
+    })
+    .await;
+    let (status, _) = match result {
+        Ok(Ok(output)) => output,
+        Ok(Err(err)) => {
+            let _ = child.kill().await;
+            return Err(format!("等待 ffmpeg 失败：{err}"));
+        }
+        Err(err) => {
+            let _ = child.kill().await;
+            return Err(err);
+        }
+    };
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&errors);
         let brief: String = stderr.chars().take(400).collect();
         return Err(format!("ffmpeg 执行失败：{brief}"));
     }
@@ -312,6 +409,7 @@ async fn merge_av(
     out: &Path,
     title: &str,
     source: &str,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
     let args = vec![
         "-y".into(),
@@ -331,7 +429,7 @@ async fn merge_av(
         format!("comment={source}"),
         out.to_string_lossy().to_string(),
     ];
-    run_ffmpeg(settings, &args).await
+    run_ffmpeg(settings, &args, cancel).await
 }
 
 async fn remux_audio(
@@ -340,6 +438,7 @@ async fn remux_audio(
     out: &Path,
     title: &str,
     source: &str,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
     let args = vec![
         "-y".into(),
@@ -356,14 +455,21 @@ async fn remux_audio(
         format!("comment={source}"),
         out.to_string_lossy().to_string(),
     ];
-    run_ffmpeg(settings, &args).await
+    run_ffmpeg(settings, &args, cancel).await
 }
 
-async fn concat_parts(settings: &Settings, parts: &[PathBuf], out: &Path) -> Result<(), String> {
+async fn concat_parts(
+    settings: &Settings,
+    parts: &[PathBuf],
+    out: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     let list_path = out.with_extension("concat.txt");
     let mut content = String::new();
     for part in parts {
         let escaped = part
+            .file_name()
+            .ok_or("无法读取分段文件名")?
             .to_string_lossy()
             .replace('\\', "/")
             .replace('\'', "'\\''");
@@ -389,7 +495,7 @@ async fn concat_parts(settings: &Settings, parts: &[PathBuf], out: &Path) -> Res
         "+faststart".into(),
         out.to_string_lossy().to_string(),
     ];
-    let result = run_ffmpeg(settings, &args).await;
+    let result = run_ffmpeg(settings, &args, cancel).await;
     let _ = tokio::fs::remove_file(&list_path).await;
     result
 }
@@ -398,10 +504,9 @@ async fn run_inner(
     rep: &Reporter,
     state: &AppState,
     req: &DownloadRequest,
-    cancel: &AtomicBool,
-    temps: &mut Vec<PathBuf>,
+    cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.is_cancelled() {
         return Err(CANCELED.to_string());
     }
     let settings = state.settings.lock().unwrap().clone();
@@ -432,13 +537,18 @@ async fn run_inner(
     tokio::fs::create_dir_all(&folder)
         .await
         .map_err(|e| format!("无法创建目录: {e}"))?;
+    // Keep incomplete files on the output volume, isolated from other tasks.
+    let work = tempfile::Builder::new()
+        .prefix(".bilidown-")
+        .tempdir_in(&folder)
+        .map_err(|e| format!("无法创建任务临时目录: {e}"))?;
 
     let stem = if req.is_multi {
         format!("P{:02} {}", req.page, sanitize(&req.part))
     } else {
         sanitize(&req.title)
     };
-    let out = unique_path(folder.join(format!("{stem}.mp4")));
+    let out = work.path().join("video.mp4");
 
     let source_url = if req.source_url.is_empty() {
         format!("https://www.bilibili.com/video/{}", req.bvid)
@@ -453,8 +563,14 @@ async fn run_inner(
             return Err("没有可用的封面地址".to_string());
         }
         rep.emit("downloading", "cover", 0, 0, 10.0, 0, "正在保存封面…", None);
-        let cover_path = unique_path(base.join(format!("{}.jpg", sanitize(&req.title))));
-        fetch_cover(state, &req.cover, &cover_path).await?;
+        let cover = work.path().join("cover.jpg");
+        fetch_cover(state, &req.cover, &cover, cancel).await?;
+        let cover_path = publish(
+            &cover,
+            base.join(format!("{}.jpg", sanitize(&req.title))),
+            cancel,
+        )
+        .await?;
         rep.emit("downloading", "cover", 0, 0, 100.0, 0, "封面已保存", None);
         return Ok(cover_path);
     }
@@ -470,42 +586,41 @@ async fn run_inner(
         None,
     );
 
-    let mut file_path = out.clone();
-
-    if kind == "audio" {
-        let dash = bili::fetch_dash(state, &req.bvid, req.cid, req.qn).await?;
+    let media = if kind == "audio" {
+        let dash =
+            until_canceled(cancel, bili::fetch_dash(state, &req.bvid, req.cid, req.qn)).await??;
         let audio = pick_audio_any(&dash, req.audio_id)?;
         let mut urls = vec![audio.base_url.clone()];
         urls.extend(audio.backup_url.clone());
 
-        let audio_temp = folder.join(format!(".{stem}.audio.m4s"));
-        temps.push(audio_temp.clone());
+        let audio_temp = work.path().join("audio.m4s");
         download_stream(state, &urls, &audio_temp, cancel, rep, "audio", 0.0, 90.0).await?;
 
         rep.emit("merging", "merge", 0, 0, 94.0, 0, "正在封装音频…", None);
-        let audio_out = unique_path(folder.join(format!("{stem}.m4a")));
-        if remux_audio(&settings, &audio_temp, &audio_out, &req.title, &source_url)
-            .await
-            .is_err()
+        let audio_out = work.path().join("audio.m4a");
+        match remux_audio(
+            &settings,
+            &audio_temp,
+            &audio_out,
+            &req.title,
+            &source_url,
+            cancel,
+        )
+        .await
         {
-            // Without a usable ffmpeg the DASH audio stream is still a
-            // playable MP4 container, so keep the bytes as-is.
-            let _ = tokio::fs::remove_file(&audio_out).await;
-            tokio::fs::rename(&audio_temp, &audio_out)
-                .await
-                .map_err(|e| format!("保存音频失败: {e}"))?;
-        } else {
-            let _ = tokio::fs::remove_file(&audio_temp).await;
+            Ok(()) => (audio_out, "m4a"),
+            Err(err) if err == CANCELED => return Err(err),
+            // The DASH audio bytes are playable if ffmpeg is unavailable.
+            Err(_) => (audio_temp, "m4a"),
         }
-        file_path = audio_out;
     } else if req.mode == "mp4" {
-        let mp4 = bili::fetch_mp4(state, &req.bvid, req.cid, req.qn).await?;
+        let mp4 =
+            until_canceled(cancel, bili::fetch_mp4(state, &req.bvid, req.cid, req.qn)).await??;
         let total_parts = mp4.parts.len();
         let mut downloaded_parts: Vec<PathBuf> = Vec::new();
 
         for (index, part) in mp4.parts.iter().enumerate() {
-            let temp = folder.join(format!(".{stem}.part{index}.m4s"));
-            temps.push(temp.clone());
+            let temp = work.path().join(format!("part{index}.m4s"));
             let from = 90.0 * (index as f64) / (total_parts as f64);
             let to = 90.0 * ((index + 1) as f64) / (total_parts as f64);
             download_stream(
@@ -523,24 +638,19 @@ async fn run_inner(
         }
 
         if downloaded_parts.len() == 1 {
-            tokio::fs::rename(&downloaded_parts[0], &out)
-                .await
-                .map_err(|e| format!("保存文件失败: {e}"))?;
+            (downloaded_parts.remove(0), "mp4")
         } else {
             rep.emit("merging", "merge", 0, 0, 94.0, 0, "正在合并分段…", None);
-            concat_parts(&settings, &downloaded_parts, &out).await?;
-            for part in &downloaded_parts {
-                let _ = tokio::fs::remove_file(part).await;
-            }
+            concat_parts(&settings, &downloaded_parts, &out, cancel).await?;
+            (out, "mp4")
         }
     } else {
-        let dash = bili::fetch_dash(state, &req.bvid, req.cid, req.qn).await?;
+        let dash =
+            until_canceled(cancel, bili::fetch_dash(state, &req.bvid, req.cid, req.qn)).await??;
         let (video, audio) = bili::pick_dash(&dash, req.qn, &req.codec, req.audio_id)?;
 
-        let video_temp = folder.join(format!(".{stem}.video.m4s"));
-        let audio_temp = folder.join(format!(".{stem}.audio.m4s"));
-        temps.push(video_temp.clone());
-        temps.push(audio_temp.clone());
+        let video_temp = work.path().join("video.m4s");
+        let audio_temp = work.path().join("audio.m4s");
 
         let mut video_urls = vec![video.base_url.clone()];
         video_urls.extend(video.backup_url.clone());
@@ -579,31 +689,62 @@ async fn run_inner(
             &out,
             &req.title,
             &source_url,
+            cancel,
         )
         .await?;
+        (out, "mp4")
+    };
 
-        let _ = tokio::fs::remove_file(&video_temp).await;
-        let _ = tokio::fs::remove_file(&audio_temp).await;
-    }
-
-    if req.save_cover && !req.cover.is_empty() {
+    let cover_path = folder.join(format!("{stem}.jpg"));
+    let cover = work.path().join("cover.jpg");
+    let save_cover = if req.save_cover && !req.cover.is_empty() && !cover_path.exists() {
         rep.emit("downloading", "cover", 0, 0, 96.0, 0, "正在保存封面…", None);
-        let cover_path = folder.join(format!("{stem}.jpg"));
-        if let Err(err) = fetch_cover(state, &req.cover, &cover_path).await {
-            rep.emit(
-                "downloading",
-                "cover",
-                0,
-                0,
-                97.0,
-                0,
-                &format!("封面保存失败：{err}"),
-                None,
-            );
+        match fetch_cover(state, &req.cover, &cover, cancel).await {
+            Ok(()) => true,
+            Err(err) if err == CANCELED => return Err(err),
+            Err(err) => {
+                rep.emit(
+                    "downloading",
+                    "cover",
+                    0,
+                    0,
+                    97.0,
+                    0,
+                    &format!("封面保存失败：{err}"),
+                    None,
+                );
+                false
+            }
         }
+    } else {
+        false
+    };
+
+    let (source, extension) = media;
+    let file_path = publish(&source, folder.join(format!("{stem}.{extension}")), cancel).await?;
+    if save_cover {
+        // Once the media file has been published, report it as complete.
+        let _ = publish(&cover, cover_path, cancel).await;
     }
 
     Ok(file_path)
+}
+
+pub fn notify_canceled(app: &AppHandle, id: &str) {
+    Reporter::new(app.clone(), id.to_string()).emit(
+        "canceled",
+        "done",
+        0,
+        0,
+        0.0,
+        0,
+        "已取消",
+        None,
+    );
+}
+
+pub fn notify_failed(app: &AppHandle, id: &str, error: &str) {
+    Reporter::new(app.clone(), id.to_string()).emit("error", "error", 0, 0, 0.0, 0, error, None);
 }
 
 /// Tell the UI that a task is waiting for a free download slot.
@@ -628,32 +769,24 @@ pub fn notify_queued(app: &AppHandle, id: &str) {
 pub async fn run_headless(
     state: Arc<AppState>,
     req: DownloadRequest,
-    cancel: Arc<AtomicBool>,
+    cancel: CancellationToken,
 ) -> Result<PathBuf, String> {
     let reporter = Reporter {
         app: None,
         id: req.id.clone(),
     };
-    let mut temps = Vec::new();
-    let result = run_inner(&reporter, &state, &req, &cancel, &mut temps).await;
-    if result.is_err() {
-        for temp in temps {
-            let _ = tokio::fs::remove_file(temp).await;
-        }
-    }
-    result
+    run_inner(&reporter, &state, &req, &cancel).await
 }
 
 pub async fn run(
     app: AppHandle,
     state: Arc<AppState>,
     req: DownloadRequest,
-    cancel: Arc<AtomicBool>,
+    cancel: CancellationToken,
 ) {
     let rep = Reporter::new(app, req.id.clone());
-    let mut temps: Vec<PathBuf> = Vec::new();
 
-    match run_inner(&rep, &state, &req, &cancel, &mut temps).await {
+    match run_inner(&rep, &state, &req, &cancel).await {
         Ok(path) => {
             rep.emit(
                 "done",
@@ -666,15 +799,9 @@ pub async fn run(
                 Some(path.to_string_lossy().to_string()),
             );
         }
-        Err(err) => {
-            for temp in temps {
-                let _ = tokio::fs::remove_file(temp).await;
-            }
-            if err == CANCELED || cancel.load(Ordering::Relaxed) {
-                rep.emit("canceled", "done", 0, 0, 0.0, 0, "已取消", None);
-            } else {
-                rep.emit("error", "error", 0, 0, 0.0, 0, &err, None);
-            }
+        Err(err) if err == CANCELED || cancel.is_cancelled() => {
+            rep.emit("canceled", "done", 0, 0, 0.0, 0, "已取消", None);
         }
+        Err(err) => rep.emit("error", "error", 0, 0, 0.0, 0, &err, None),
     }
 }

@@ -22,6 +22,11 @@
 >
 > ⚠️ 仅供个人学习与备份使用，请遵守《哔哩哔哩用户协议》与著作权法。
 
+## 文档入口
+
+- [项目索引](PROJECT_INDEX.md)按任务定位开发、运行和维护资料。
+- [当前状态](NOW.md)记录源码核对范围、验证进展和待核实项。
+
 ## 界面预览
 
 | 首页解析 | 分 P 批量选择 |
@@ -50,7 +55,7 @@
 - **并发控制**：同时下载数可在设置中调整为 1–4 个，超出部分显示「排队中」。
 - **扫码登录**：B 站二维码登录，登录后可获取 1080P；大会员支持更高画质。
 - **完成提醒**：下载结束显示 Toast 并可选响铃（通知栏可开关，支持试听）。
-- **桌面体验**：无边框窗口、左侧栏布局、深浅主题、设置自动保存。
+- **桌面体验**：无边框窗口、左侧栏布局、可跟随系统的深浅主题、自选配色、动画开关与设置自动保存。
 
 ## 技术栈
 
@@ -67,7 +72,7 @@
 
 ### 环境要求
 
-- Node.js ≥ 20、pnpm
+- 使用与 [CI 配置](.github/workflows/ci.yml)一致的 Node.js 22 和 pnpm 12。
 - Rust stable
 - Windows 需 WebView2（Windows 11 自带）
 - DASH 模式需要 [ffmpeg](https://ffmpeg.org/)；也可以只使用单文件 MP4 模式
@@ -82,6 +87,8 @@ pnpm tauri dev
 
 ### 构建
 
+从项目根目录执行。`pnpm typecheck` 可单独检查 TypeScript 类型。
+
 ```bash
 pnpm build          # 类型检查 + 前端打包
 pnpm tauri build    # 生成安装包（src-tauri/target/release/bundle）
@@ -89,10 +96,14 @@ pnpm tauri build    # 生成安装包（src-tauri/target/release/bundle）
 
 ### 测试
 
+首次执行 Rust 测试前，先在项目根目录完成前端构建。Tauri 编译时会嵌入 `dist/`，CI 也按这个顺序执行。
+
 ```bash
 cd src-tauri
 cargo test
 ```
+
+默认 Rust 测试包含可控 HTTP 下载故障、取消和清理，无需访问 B 站。
 
 真实接口与下载集成测试默认忽略，需要网络和 ffmpeg：
 
@@ -102,7 +113,7 @@ cargo test --test api -- --ignored --nocapture --test-threads=1
 
 ## CI/CD
 
-流水线全部使用 GitHub Actions，包管理为 pnpm（`pnpm install --frozen-lockfile`）。
+流水线全部使用 GitHub Actions，包管理为 pnpm（`pnpm install --frozen-lockfile`）。以下是仓库配置中的操作和预期结果。执行发布、推送或删除前需取得相应授权。当前验证状态见 [NOW.md](NOW.md#验证状态)。
 
 | 触发条件 | 流程 | 结果 |
 | --- | --- | --- |
@@ -141,7 +152,7 @@ git push origin v0.2.0
 ```text
 src/
   components/          # 布局组件与 shadcn/ui 组件
-  pages/               # 首页 / 下载 / 账号 / 设置
+  pages/               # 首页 / 下载 / 账号 / 设置 / 关于
   stores/              # Zustand：任务、登录、设置、主题
   lib/                 # IPC 封装、类型、格式化工具
 src-tauri/
@@ -157,6 +168,10 @@ docs/
   screenshots/         # README 截图
 public/bdd-icon.png    # 应用图标 / favicon
 ```
+
+[前端入口与路由](src/App.tsx)使用 [IPC 封装](src/lib/api.ts)调用 [Rust 命令](src-tauri/src/lib.rs)。
+
+[前端清单](package.json)与 [Rust 清单](src-tauri/Cargo.toml)声明各自的版本和依赖。[Tauri 配置](src-tauri/tauri.conf.json)声明产品版本、开发入口和前端产物目录。打包和发布位置见[构建](#构建)与 [CI/CD](#cicd)。
 
 ## 实现说明
 
@@ -184,7 +199,7 @@ public/bdd-icon.png    # 应用图标 / favicon
 - 暂不下载弹幕与字幕。
 - 单任务为顺序下载，不支持分片并发和断点续传；应用重启后进行中的任务不会续传。
 - ffmpeg 未随应用分发，需要用户自行安装或配置路径。
-- 目前以 Windows 11 为主要开发与测试平台，macOS / Linux 仅保留构建目标。
+- 既有桌面实测记录来自 Windows。发布流水线配置了 Windows 和 Linux 打包，macOS 的构建和运行待核实。
 
 ## FAQ
 

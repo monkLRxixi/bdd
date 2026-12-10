@@ -35,7 +35,6 @@ interface DownloadStore {
   tasks: Record<string, DownloadTask>;
   addTask: (req: DownloadRequest, quality: string) => void;
   applyProgress: (progress: DownloadProgress) => void;
-  markCanceled: (id: string) => void;
   remove: (id: string) => void;
   clearFinished: () => void;
 }
@@ -96,18 +95,6 @@ export const useDownloadStore = create<DownloadStore>()(
                 message: progress.message || task.message,
                 file: progress.file ?? task.file,
               },
-            },
-          };
-        }),
-
-      markCanceled: (id) =>
-        set((state) => {
-          const task = state.tasks[id];
-          if (!task) return state;
-          return {
-            tasks: {
-              ...state.tasks,
-              [id]: { ...task, status: "canceled", speed: 0, message: "已取消" },
             },
           };
         }),

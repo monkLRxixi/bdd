@@ -139,15 +139,13 @@ export function StatusPill({ task }: { task: DownloadTask }) {
 
 /** Cancel / reveal / remove handlers shared by every task layout. */
 export function useTaskActions(tasks: DownloadTask[]) {
-  const markCanceled = useDownloadStore((state) => state.markCanceled);
   const removeTask = useDownloadStore((state) => state.remove);
 
   const cancel = async () => {
     const targets = tasks.filter((task) => isActive(task.status));
     if (targets.length === 0) return;
 
-    targets.forEach((task) => markCanceled(task.id));
-
+    // The backend emits the terminal state after it has stopped and cleaned up.
     let failed = 0;
     await Promise.all(
       targets.map(async (task) => {
@@ -321,7 +319,10 @@ function MetaLine({ task }: { task: DownloadTask }) {
   }
 
   return (
-    <p className="mt-1.5 line-clamp-1 text-[11px] text-muted-foreground">
+    <p className={cn(
+      "mt-1.5 text-[11px] text-muted-foreground",
+      task.status === "error" ? "[overflow-wrap:anywhere]" : "line-clamp-1",
+    )}>
       {task.status === "done" ? "文件已保存到本地" : phaseLabel(task)}
     </p>
   );
@@ -458,7 +459,10 @@ export function CompactRow({ task }: { task: DownloadTask }) {
             </span>
           </div>
         ) : (
-          <p className="mt-1 truncate text-[10.5px] text-muted-foreground">
+          <p className={cn(
+            "mt-1 text-[10.5px] text-muted-foreground",
+            task.status === "error" ? "[overflow-wrap:anywhere]" : "truncate",
+          )}>
             {phaseLabel(task)}
           </p>
         )}

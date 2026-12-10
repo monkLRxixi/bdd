@@ -3,12 +3,13 @@ pub mod download;
 pub mod settings;
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, State};
+use tokio_util::sync::CancellationToken;
 
 use bili::{Mp4Payload, QrLogin, QrPollResult, StreamsPayload, Target, UserInfo, VideoInfo};
 use download::DownloadRequest;
@@ -19,7 +20,7 @@ pub struct AppState {
     pub cookies: Mutex<HashMap<String, String>>,
     pub wbi: Mutex<Option<bili::WbiKeys>>,
     pub settings: Mutex<Settings>,
-    pub cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub cancel: Mutex<HashMap<String, CancellationToken>>,
     /// Limits how many downloads run at the same time.
     pub download_sem: Mutex<Arc<tokio::sync::Semaphore>>,
     pub user: Mutex<Option<UserInfo>>,
@@ -102,23 +103,23 @@ async fn get_streams(
 async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), String> {
     let state = app.state::<Arc<AppState>>().inner().clone();
     let id = req.id.clone();
-    let cancel = Arc::new(AtomicBool::new(false));
-    state
-        .cancel
-        .lock()
-        .unwrap()
-        .insert(id.clone(), cancel.clone());
+    let cancel = CancellationToken::new();
+    match state.cancel.lock().unwrap().entry(id.clone()) {
+        Entry::Vacant(entry) => {
+            entry.insert(cancel.clone());
+        }
+        Entry::Occupied(_) => return Err("该下载任务已在队列中".to_string()),
+    }
 
     let semaphore = state.download_sem.lock().unwrap().clone();
 
     tauri::async_runtime::spawn(async move {
         download::notify_queued(&app, &id);
-        let permit = semaphore.acquire().await;
-        if permit.is_err() {
-            state.cancel.lock().unwrap().remove(&id);
-            return;
+        match download::acquire_download_slot(&semaphore, &cancel).await {
+            Ok(_permit) => download::run(app, state.clone(), req, cancel).await,
+            Err(download::CANCELED) => download::notify_canceled(&app, &id),
+            Err(err) => download::notify_failed(&app, &id, err),
         }
-        download::run(app, state.clone(), req, cancel).await;
         state.cancel.lock().unwrap().remove(&id);
     });
     Ok(())
@@ -126,8 +127,8 @@ async fn start_download(app: AppHandle, req: DownloadRequest) -> Result<(), Stri
 
 #[tauri::command]
 fn cancel_download(state: State<'_, Arc<AppState>>, id: String) -> bool {
-    if let Some(flag) = state.cancel.lock().unwrap().get(&id) {
-        flag.store(true, Ordering::Relaxed);
+    if let Some(cancel) = state.cancel.lock().unwrap().get(&id) {
+        cancel.cancel();
         true
     } else {
         false
