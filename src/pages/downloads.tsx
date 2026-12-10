@@ -1,275 +1,149 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
-import {
-  CheckCircle2,
-  Clock,
-  DownloadCloud,
-  Gauge,
-  Loader2,
-  RotateCcw,
-  X,
-} from "lucide-react";
+import { ArrowDownToLine, Clock, Gauge, History, Plus, Trash2, X } from "lucide-react";
 
 import { EmptyState } from "@/components/common/empty-state";
-import { PageHeader, PageShell } from "@/components/common/page";
+import { PageShell } from "@/components/common/page";
 import { useTaskActions } from "@/components/downloads/task-card";
-import {
-  TaskGroup,
-  readDetailView,
-  writeDetailView,
-  type DetailView,
-} from "@/components/downloads/task-group";
+import { TaskGroup, readDetailView, writeDetailView, type DetailView } from "@/components/downloads/task-group";
 import { Button } from "@/components/ui/button";
-import { Segmented } from "@/components/ui/segmented";
-import { listItem, riseItem, staggerContainer } from "@/lib/motion";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatSpeed } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import {
-  isFinished,
-  useDownloadStore,
-  type DownloadTask,
-} from "@/stores/downloads";
+import { useDownloadStore, type DownloadTask } from "@/stores/downloads";
 
-type TabKey = "queued" | "active" | "done";
+type Tab = "active" | "queued" | "history";
+
+const views = [
+  { id: "active", label: "进行中", icon: ArrowDownToLine, empty: "没有正在下载的任务" },
+  { id: "queued", label: "排队中", icon: Clock, empty: "队列为空" },
+  { id: "history", label: "历史记录", icon: History, empty: "还没有下载记录" },
+] as const;
+
+function splitTasks(tasks: Record<string, DownloadTask>) {
+  const byTab: Record<Tab, DownloadTask[]> = { active: [], queued: [], history: [] };
+  const list = Object.values(tasks).sort((a, b) => b.createdAt - a.createdAt);
+
+  for (const task of list) {
+    if (task.status === "queued") byTab.queued.push(task);
+    else if (task.status === "downloading" || task.status === "merging") byTab.active.push(task);
+    else byTab.history.push(task);
+  }
+
+  return byTab;
+}
 
 function groupTasks(list: DownloadTask[]) {
   const groups = new Map<string, DownloadTask[]>();
   for (const task of list) {
     const key = task.bvid || task.id;
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(task);
+    const group = groups.get(key);
+    if (group) group.push(task);
     else groups.set(key, [task]);
   }
-  return [...groups.entries()].map(([key, tasks]) => ({
-    key,
-    tasks: tasks.sort((a, b) => a.page - b.page || a.createdAt - b.createdAt),
-  }));
-}
 
-function StatTile({
-  icon,
-  label,
-  value,
-  tone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: React.ReactNode;
-  tone?: string;
-}) {
-  return (
-    <motion.div
-      variants={riseItem}
-      className="surface-card flex items-center gap-3 px-3.5 py-3"
-    >
-      <span
-        className={cn(
-          "grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground",
-          tone,
-        )}
-      >
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <p className="text-[11px] text-muted-foreground">{label}</p>
-        <p className="truncate text-[16px] font-semibold tabular-nums">{value}</p>
-      </div>
-    </motion.div>
-  );
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.page - b.page || b.createdAt - a.createdAt);
+  }
+  return groups;
 }
 
 export function DownloadsPage() {
   const tasks = useDownloadStore((state) => state.tasks);
   const clearFinished = useDownloadStore((state) => state.clearFinished);
+  const [selectedTab, setSelectedTab] = useState<Tab>();
   const [detailView, setDetailView] = useState<DetailView>(readDetailView);
 
-  const list = useMemo(
-    () => Object.values(tasks).sort((a, b) => b.createdAt - a.createdAt),
-    [tasks],
-  );
+  const byTab = useMemo(() => splitTasks(tasks), [tasks]);
+  const { active, queued, history } = byTab;
+  const running = active.length + queued.length;
+  const { cancel } = useTaskActions([...active, ...queued]);
+  const totalSpeed = active.reduce((sum, task) => sum + (task.speed || 0), 0);
 
-  const queued = useMemo(
-    () => list.filter((task) => task.status === "queued"),
-    [list],
-  );
-  const active = useMemo(
-    () =>
-      list.filter(
-        (task) => task.status === "downloading" || task.status === "merging",
-      ),
-    [list],
-  );
-  const downloaded = useMemo(
-    () => list.filter((task) => isFinished(task.status)),
-    [list],
-  );
-  const running = useMemo(() => [...queued, ...active], [queued, active]);
-  const { cancel } = useTaskActions(running);
+  const tab = selectedTab ?? (active.length ? "active" : queued.length ? "queued" : "history");
+  const items = byTab[tab];
+  const groups = useMemo(() => groupTasks(items), [items]);
 
-  const totalSpeed = useMemo(
-    () => active.reduce((sum, task) => sum + (task.speed || 0), 0),
-    [active],
-  );
-
-  const [tab, setTab] = useState<TabKey>(() => {
-    const all = Object.values(useDownloadStore.getState().tasks);
-    if (
-      all.some(
-        (task) => task.status === "downloading" || task.status === "merging",
-      )
-    ) {
-      return "active";
-    }
-    if (all.some((task) => task.status === "queued")) return "queued";
-    return "done";
-  });
-
-  // Once the queue drains completely, show the finished tasks.
-  useEffect(() => {
-    if (tab !== "active") return;
-    if (active.length > 0 || queued.length > 0) return;
-    if (downloaded.length > 0) setTab("done");
-  }, [tab, active.length, queued.length, downloaded.length]);
-
-  const updateDetailView = (next: DetailView) => {
+  function updateDetailView(next: DetailView) {
     setDetailView(next);
     writeDetailView(next);
-  };
-
-  const items = tab === "queued" ? queued : tab === "active" ? active : downloaded;
-  const groups = useMemo(() => groupTasks(items), [items]);
+  }
 
   return (
     <PageShell>
-      <PageHeader
-        title="下载任务"
-        description="实时进度、排队状态与下载历史，任务按视频自动分组。"
-        actions={
-          tab === "done" && downloaded.length > 0 ? (
-            <Button variant="ghost" size="sm" onClick={clearFinished}>
-              <RotateCcw />
-              清空记录
-            </Button>
-          ) : running.length > 0 ? (
-            <Button variant="ghost" size="sm" onClick={() => void cancel()}>
-              <X />
-              全部取消
-            </Button>
-          ) : null
-        }
-      />
-
-      <motion.div
-        variants={staggerContainer(0.05, 0.04)}
-        initial="initial"
-        animate="animate"
-        className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+      <Tabs
+        value={tab}
+        onValueChange={setSelectedTab}
+        className="gap-0 rounded-2xl border border-border/80 bg-card"
       >
-        <StatTile
-          icon={<Loader2 className="size-4" />}
-          label="下载中"
-          value={active.length}
-          tone={active.length > 0 ? "bg-primary/10 text-primary" : undefined}
-        />
-        <StatTile
-          icon={<Clock className="size-4" />}
-          label="排队中"
-          value={queued.length}
-        />
-        <StatTile
-          icon={<CheckCircle2 className="size-4" />}
-          label="已结束"
-          value={downloaded.length}
-        />
-        <StatTile
-          icon={<Gauge className="size-4" />}
-          label="总速度"
-          value={totalSpeed > 0 ? formatSpeed(totalSpeed) : "—"}
-        />
-      </motion.div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-3 py-2 sm:px-4">
+          <TabsList activateOnFocus aria-label="任务状态" className="min-w-0 group-data-horizontal/tabs:h-10">
+            {views.map(({ id, label, icon: Icon }) => (
+              <TabsTrigger
+                key={id}
+                value={id}
+                className="gap-1.5 px-2 text-[13px] sm:gap-2 sm:px-3"
+              >
+                <Icon aria-hidden="true" className="hidden size-3.5 sm:block" />
+                {label}
+                <span className="rounded bg-muted px-1.5 text-[11px] leading-5 text-muted-foreground tabular-nums">
+                  {byTab[id].length}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
 
-      <div className="mt-5">
-        <Segmented<TabKey>
-          ariaLabel="任务状态"
-          value={tab}
-          onValueChange={setTab}
-          options={[
-            { value: "queued", label: "待下载", hint: queued.length },
-            { value: "active", label: "下载中", hint: active.length },
-            { value: "done", label: "已下载", hint: downloaded.length },
-          ]}
-        />
-      </div>
-
-      {/* Keyed by tab so switching re-runs the entrance animations. */}
-      <motion.div
-        key={tab}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22 }}
-        className="mt-4"
-      >
-        {groups.length > 0 ? (
-          <div className="space-y-2.5">
-            <AnimatePresence initial={false}>
-              {groups.map((group) => (
-                <motion.div
-                  key={group.key}
-                  variants={listItem}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                >
-                  <TaskGroup
-                    tasks={group.tasks}
-                    detailView={detailView}
-                    onDetailViewChange={updateDetailView}
-                  />
-                </motion.div>
-              ))}
-            </AnimatePresence>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {totalSpeed > 0 ? (
+              <span className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground tabular-nums">
+                <Gauge aria-hidden="true" className="size-4 text-primary" />
+                <span className="sr-only">总下载速度</span>
+                {formatSpeed(totalSpeed)}
+              </span>
+            ) : null}
+            {tab === "history" ? (
+              history.length > 0 ? (
+                <Button variant="ghost" size="sm" onClick={clearFinished}>
+                  <Trash2 /> 清空记录
+                </Button>
+              ) : null
+            ) : running > 0 ? (
+              <Button variant="ghost" size="sm" onClick={() => void cancel()}>
+                <X /> 全部取消
+              </Button>
+            ) : null}
+            {items.length > 0 ? (
+              <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/" />}>
+                <Plus /> 添加下载
+              </Button>
+            ) : null}
           </div>
-        ) : tab === "queued" ? (
-          <EmptyState
-            icon={<Clock className="size-5" strokeWidth={1.7} />}
-            title="没有待下载的任务"
-            hint="超出并发数的任务会排在这里，下载槽位空闲后自动开始。"
-          />
-        ) : tab === "active" ? (
-          <EmptyState
-            icon={<DownloadCloud className="size-5" strokeWidth={1.7} />}
-            title="没有正在下载的任务"
-            hint="在首页解析视频并选择分 P 后，任务会出现在这里。"
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                nativeButton={false}
-                render={<Link to="/" />}
-              >
-                去解析视频
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            icon={<CheckCircle2 className="size-5" strokeWidth={1.7} />}
-            title="还没有下载记录"
-            hint="完成的视频会保存在本地下载目录，可随时打开所在文件夹。"
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                nativeButton={false}
-                render={<Link to="/" />}
-              >
-                去解析视频
-              </Button>
-            }
-          />
-        )}
-      </motion.div>
+        </div>
+
+        {views.map(({ id, icon: Icon, empty }) => (
+          <TabsContent key={id} value={id} className="overflow-clip rounded-b-2xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+            {id !== tab ? null : items.length > 0 ? (
+              <ul className="divide-y divide-border/70" aria-label="视频任务列表">
+                {Array.from(groups, ([key, group]) => (
+                  <li key={key}>
+                    <TaskGroup tasks={group} detailView={detailView} onDetailViewChange={updateDetailView} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                className="min-h-72 border-0"
+                icon={<Icon aria-hidden="true" className="size-5" />}
+                title={empty}
+                action={id !== "queued" ? (
+                  <Button size="sm" nativeButton={false} render={<Link to="/" />}>
+                    <Plus /> 解析视频
+                  </Button>
+                ) : null}
+              />
+            )}
+          </TabsContent>
+        ))}
+      </Tabs>
     </PageShell>
   );
 }

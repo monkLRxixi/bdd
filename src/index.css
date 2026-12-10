@@ -351,20 +351,6 @@ html[data-motion='reduced'] ::view-transition-new(*) {
   }
 }
 
-/* Slow drift for the hero background blobs. */
-@keyframes blob-drift {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  33% {
-    transform: translate3d(18px, -14px, 0) scale(1.06);
-  }
-  66% {
-    transform: translate3d(-12px, 12px, 0) scale(0.96);
-  }
-}
-
 /* Scanning line drawn over the login QR code. */
 @keyframes scan-line {
   0% {
@@ -395,10 +381,6 @@ html[data-motion='reduced'] ::view-transition-new(*) {
   animation: shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-@utility animate-blob {
-  animation: blob-drift 18s ease-in-out infinite;
-}
-
 @utility animate-scan {
   animation: scan-line 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
@@ -421,12 +403,47 @@ html[data-motion='reduced'] ::view-transition-new(*) {
   border: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
 }
 
-/* Subtle grid + glow used behind the home hero. */
-@utility hero-backdrop {
-  background-image:
-    radial-gradient(
-      60% 55% at 50% 0%,
-      color-mix(in oklch, var(--primary) 16%, transparent),
-      transparent 70%
-    );
+@utility parse-grid {
+  &::before {
+    --grid-line: color-mix(in oklab, var(--muted-foreground) 16%, transparent);
+    --grid-tint: color-mix(in oklab, var(--accent) 82%, transparent);
+
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: -1;
+    height: min(100%, 36rem);
+    pointer-events: none;
+    content: "";
+    background-image:
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      radial-gradient(ellipse at 50% 36% in oklab, var(--grid-tint), transparent 74%);
+    background-position: center top;
+    background-size: 64px 64px, 64px 64px, 100% 100%;
+    mask-image: radial-gradient(ellipse 76% 85% at 50% 30%, black 10%, transparent 100%);
+  }
+}
+
+.download-progress {
+  appearance: none;
+  height: 0.375rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--primary);
+}
+
+.download-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.download-progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.download-progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: currentColor;
 }

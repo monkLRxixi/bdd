@@ -58,7 +58,8 @@ export function SearchBar({ value, onChange, onSubmit, busy }: SearchBarProps) {
         ref={inputRef}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder="粘贴 BV 号或视频链接，回车解析"
+        aria-label="BV 号或视频链接"
+          placeholder="粘贴 BV 号或视频链接，回车解析"
         disabled={busy}
         autoFocus
         className="h-11 min-w-0 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-muted-foreground/70 disabled:opacity-60"

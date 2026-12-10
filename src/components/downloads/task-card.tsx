@@ -1,33 +1,28 @@
-import { motion } from "motion/react";
-import {
-  CheckCircle2,
-  Clock,
-  FolderOpen,
-  Loader2,
-  Trash2,
-  Video,
-  X,
-  XCircle,
-} from "lucide-react";
-
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { easeOut, listItem, springSnappy } from "@/lib/motion";
-import { formatBytes, formatSpeed, etaText } from "@/lib/format";
-import { api, errorText } from "@/lib/api";
-import { isActive, useDownloadStore, type DownloadTask } from "@/stores/downloads";
-import { cn } from "@/lib/utils";
+import { CheckCircle2, Clock, FolderOpen, Loader2, Trash2, Video, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
-export function phaseLabel(task: DownloadTask): string {
-  if (task.status === "queued") return "排队中，等待空闲下载槽位";
-  if (task.status === "merging") return task.message || "正在合并…";
-  if (task.status === "done") return "已完成";
-  if (task.status === "canceled") return "已取消";
+import { Button } from "@/components/ui/button";
+import { api, errorText } from "@/lib/api";
+import { etaText, formatBytes, formatSpeed } from "@/lib/format";
+import type { TaskStatus } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { isActive, useDownloadStore, type DownloadTask } from "@/stores/downloads";
+
+const statuses = {
+  downloading: { label: "下载中", icon: Loader2, tone: "text-primary" },
+  merging: { label: "合并中", icon: Loader2, tone: "text-primary" },
+  queued: { label: "排队中", icon: Clock, tone: "text-muted-foreground" },
+  done: { label: "已完成", icon: CheckCircle2, tone: "text-success" },
+  error: { label: "失败", icon: XCircle, tone: "text-destructive" },
+  canceled: { label: "已取消", icon: X, tone: "text-muted-foreground" },
+} satisfies Record<TaskStatus, { label: string; icon: typeof Clock; tone: string }>;
+
+function phaseLabel(task: DownloadTask): string {
+  if (task.status === "merging") return task.message || "正在合并音视频";
   if (task.status === "error") return task.message || "下载失败";
   switch (task.phase) {
     case "prepare":
-      return "正在获取播放地址…";
+      return "正在获取播放地址";
     case "video":
       return "下载视频流";
     case "audio":
@@ -37,107 +32,42 @@ export function phaseLabel(task: DownloadTask): string {
     case "cover":
       return "保存封面";
     case "merge":
-      return "正在合并…";
+      return "正在合并音视频";
     default:
       return task.message || "下载中";
   }
 }
 
-export function progressOf(task: DownloadTask): number {
-  return task.status === "done"
-    ? 100
-    : Math.max(0, Math.min(100, task.percent));
+function progressOf(task: DownloadTask): number {
+  return Math.max(0, Math.min(100, task.percent || 0));
 }
 
-function hasProgress(task: DownloadTask) {
-  return (
-    task.status === "downloading" ||
-    task.status === "merging" ||
-    task.status === "done"
-  );
-}
-
-export function qualityLabel(task: DownloadTask): string {
+function qualityLabel(task: DownloadTask): string {
   if (task.kind === "cover") return "封面";
-  if (task.kind === "audio") return task.quality;
+  if (task.kind === "audio") return task.quality || "音频";
   return task.mode === "dash" ? task.quality : "MP4 单文件";
 }
 
-/** Progress bar with a travelling highlight while the task is running. */
-function ProgressBar({
-  percent,
-  active,
-  className,
-}: {
-  percent: number;
-  active: boolean;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "relative h-1.5 w-full overflow-hidden rounded-full bg-muted",
-        className,
-      )}
-    >
-      <motion.div
-        initial={false}
-        animate={{ scaleX: percent / 100 }}
-        transition={{ duration: 0.4, ease: easeOut }}
-        style={{ transformOrigin: "left center" }}
-        className="h-full w-full rounded-full bg-primary"
-      />
-      {active ? (
-        <span className="animate-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-      ) : null}
-    </div>
-  );
+function partLabel(task: DownloadTask): string {
+  return [task.isMulti ? `P${task.page}` : "", task.part === task.title ? "" : task.part]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-export function StatusPill({ task }: { task: DownloadTask }) {
-  const styles: Record<string, string> = {
-    downloading: "bg-primary/10 text-primary",
-    merging: "bg-primary/10 text-primary",
-    queued: "bg-muted text-muted-foreground",
-    done: "bg-success/12 text-success",
-    error: "bg-destructive/10 text-destructive",
-    canceled: "bg-muted text-muted-foreground",
-  };
-  const labels: Record<string, string> = {
-    downloading: "下载中",
-    merging: "合并中",
-    queued: "排队中",
-    done: "已完成",
-    error: "失败",
-    canceled: "已取消",
-  };
-
+function StatusLabel({ status, count }: { status: TaskStatus; count?: number }) {
+  const { label, icon: Icon, tone } = statuses[status];
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
-        styles[task.status] ?? styles.queued,
-      )}
-    >
-      {isActive(task.status) ? (
-        task.status === "queued" ? (
-          <Clock className="size-3" />
-        ) : (
-          <Loader2 className="size-3 animate-spin" />
-        )
-      ) : task.status === "done" ? (
-        <CheckCircle2 className="size-3" />
-      ) : task.status === "error" ? (
-        <XCircle className="size-3" />
-      ) : (
-        <span className="size-1.5 rounded-full bg-current" />
-      )}
-      {labels[task.status] ?? labels.queued}
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs font-medium", tone)}>
+      <Icon
+        aria-hidden="true"
+        className={cn("size-3.5", (status === "downloading" || status === "merging") && "animate-spin")}
+      />
+      {label}{count === undefined ? "" : ` ${count}`}
     </span>
   );
 }
 
-/** Cancel / reveal / remove handlers shared by every task layout. */
+/** Cancel / reveal / remove are shared by single tasks, groups and batch actions. */
 export function useTaskActions(tasks: DownloadTask[]) {
   const removeTask = useDownloadStore((state) => state.remove);
 
@@ -158,14 +88,14 @@ export function useTaskActions(tasks: DownloadTask[]) {
     );
 
     if (failed > 0) {
-      toast.error("部分任务取消失败", {
+      toast.error(targets.length === 1 ? "取消任务失败" : "部分任务取消失败", {
         description: `${failed} 个下载进程未能取消，请稍后重试`,
       });
     }
   };
 
   const reveal = async () => {
-    const target = tasks.find((task) => task.file) ?? tasks[0];
+    const target = tasks.find((task) => task.status === "done" && task.file);
     if (!target?.file) {
       toast("文件路径尚未就绪");
       return;
@@ -185,290 +115,169 @@ export function useTaskActions(tasks: DownloadTask[]) {
   };
 }
 
-function stopPropagation(action: () => void) {
-  return (event: React.MouseEvent) => {
-    event.stopPropagation();
-    action();
-  };
-}
-
-export function TaskActions({ tasks }: { tasks: DownloadTask[] }) {
-  const task = tasks[0];
+function TaskActions({ tasks }: { tasks: DownloadTask[] }) {
   const { cancel, reveal, remove } = useTaskActions(tasks);
+  const group = tasks.length > 1;
 
-  if (!task) return null;
-
-  return (
-    <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-      {isActive(task.status) ? (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={task.status === "queued" ? "取消排队" : "取消下载"}
-          title={task.status === "queued" ? "取消排队" : "取消下载"}
-          onClick={stopPropagation(() => void cancel())}
-        >
-          <X className="size-3.5" />
-        </Button>
-      ) : (
-        <>
-          {task.status === "done" ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="打开所在文件夹"
-              title="打开所在文件夹"
-              onClick={stopPropagation(() => void reveal())}
-            >
-              <FolderOpen className="size-3.5" />
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="移除任务"
-            title="移除任务"
-            onClick={stopPropagation(remove)}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        </>
-      )}
-    </div>
-  );
-}
-
-export function TaskCover({
-  task,
-  className,
-  iconClassName = "size-5",
-}: {
-  task: DownloadTask;
-  className?: string;
-  iconClassName?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "relative shrink-0 overflow-hidden bg-muted",
-        className,
-      )}
-    >
-      <div className="absolute inset-0 grid place-items-center text-muted-foreground/50">
-        <Video className={iconClassName} strokeWidth={1.6} />
-      </div>
-
-      {task.cover ? (
-        <img
-          src={task.cover}
-          alt={task.title}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={(event) => {
-            event.currentTarget.style.display = "none";
-          }}
-          className={cn(
-            "absolute inset-0 size-full object-cover transition-transform duration-500 group-hover:scale-[1.05]",
-            task.status === "canceled" && "opacity-50 grayscale",
-          )}
-        />
-      ) : null}
-
-      {isActive(task.status) ? (
-        <span className="absolute inset-0 grid place-items-center bg-black/30 text-white backdrop-blur-[1px]">
-          {task.status === "queued" ? (
-            <Clock className={iconClassName} />
-          ) : (
-            <Loader2 className={cn(iconClassName, "animate-spin")} />
-          )}
-        </span>
-      ) : task.status === "done" ? (
-        <span className="absolute right-1.5 bottom-1.5 grid size-4.5 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm">
-          <CheckCircle2 className="size-2.5" strokeWidth={3} />
-        </span>
-      ) : task.status === "error" ? (
-        <span className="absolute inset-0 grid place-items-center bg-black/30 text-white">
-          <XCircle className={iconClassName} />
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-function MetaLine({ task }: { task: DownloadTask }) {
-  const percent = progressOf(task);
-
-  if (isActive(task.status)) {
+  if (tasks.some((task) => isActive(task.status))) {
+    const label = group ? "取消组内任务" : tasks[0].status === "queued" ? "取消排队" : "取消下载";
     return (
-      <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-        <span className="truncate">{phaseLabel(task)}</span>
-        <span className="shrink-0 tabular-nums">
-          {task.received > 0
-            ? `${formatBytes(task.received)}${
-                task.total ? ` / ${formatBytes(task.total)}` : ""
-              }`
-            : ""}
-          {task.speed > 0 ? ` · ${formatSpeed(task.speed)}` : ""}
-          {task.total > 0 && task.received > 0 ? ` · ${percent.toFixed(0)}%` : ""}
-          {etaText(task.received, task.total, task.speed)
-            ? ` · ${etaText(task.received, task.total, task.speed)}`
-            : ""}
-        </span>
-      </div>
+      <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={() => void cancel()}>
+        <X />
+      </Button>
     );
   }
 
+  const removeLabel = group ? "移除组内记录" : "移除任务";
   return (
-    <p className={cn(
-      "mt-1.5 text-[11px] text-muted-foreground",
-      task.status === "error" ? "[overflow-wrap:anywhere]" : "line-clamp-1",
-    )}>
-      {task.status === "done" ? "文件已保存到本地" : phaseLabel(task)}
-    </p>
+    <div className="flex shrink-0 items-center gap-0.5">
+      {tasks.some((task) => task.status === "done") ? (
+        <Button variant="ghost" size="icon-sm" aria-label="打开所在文件夹" title="打开所在文件夹" onClick={() => void reveal()}>
+          <FolderOpen />
+        </Button>
+      ) : null}
+      <Button variant="ghost" size="icon-sm" aria-label={removeLabel} title={removeLabel} onClick={remove}>
+        <Trash2 />
+      </Button>
+    </div>
   );
 }
 
-/** Full task card: cover, titles, status, progress and actions. */
-export function TaskRow({
-  task,
-  tasks,
-  extra,
-  onClick,
-  nested = false,
-  flat = false,
-}: {
-  task: DownloadTask;
-  tasks?: DownloadTask[];
-  extra?: React.ReactNode;
-  onClick?: () => void;
-  nested?: boolean;
-  flat?: boolean;
-}) {
-  const percent = progressOf(task);
-
+function TaskCover({ task, nested }: { task: DownloadTask; nested: boolean }) {
   return (
-    <motion.div
-      variants={listItem}
-      initial="initial"
-      animate="animate"
-      exit="exit"
-      whileHover={{ y: onClick ? 0 : -1 }}
-      transition={springSnappy}
-      onClick={onClick}
+    <div
+      aria-hidden="true"
       className={cn(
-        "group flex bg-card transition-colors",
-        nested ? "min-h-[78px]" : "min-h-[96px]",
-        flat
-          ? "rounded-none"
-          : "overflow-hidden rounded-2xl border border-border/70 hover:border-border",
-        onClick && "cursor-pointer",
+        "relative grid aspect-[16/10] shrink-0 place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground/60 ring-1 ring-border/70",
+        nested ? "w-16 sm:w-20" : "w-[72px] sm:w-28",
+        task.status === "canceled" && "opacity-60 grayscale",
       )}
     >
-      <TaskCover
-        task={task}
-        className={nested ? "w-[104px] self-stretch" : "w-[136px] self-stretch"}
-        iconClassName={nested ? "size-4" : "size-5"}
-      />
-
-      <div
-        className={cn(
-          "flex min-w-0 flex-1 flex-col justify-center",
-          nested ? "p-3" : "p-3.5 sm:p-4",
-        )}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p
-              className={cn(
-                "truncate font-medium",
-                nested ? "text-[12.5px]" : "text-[13.5px]",
-              )}
-            >
-              {task.title}
-            </p>
-            <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
-              {task.isMulti ? `P${task.page} · ` : ""}
-              {task.part || "视频"}
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {extra}
-            <Badge
-              variant="secondary"
-              className="hidden text-[10px] sm:inline-flex"
-            >
-              {qualityLabel(task)}
-            </Badge>
-            <StatusPill task={task} />
-            <TaskActions tasks={tasks ?? [task]} />
-          </div>
-        </div>
-
-        {hasProgress(task) ? (
-          <div className={cn(nested ? "mt-2" : "mt-2.5")}>
-            <ProgressBar
-              percent={percent}
-              active={task.status === "downloading"}
-              className={nested ? "h-1" : "h-1.5"}
-            />
-            <MetaLine task={task} />
-          </div>
-        ) : (
-          <MetaLine task={task} />
-        )}
-      </div>
-    </motion.div>
+      <Video className="size-5" strokeWidth={1.6} />
+      {task.cover ? (
+        <img
+          key={task.cover}
+          src={task.cover}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(event) => { event.currentTarget.hidden = true; }}
+          className="absolute inset-0 size-full object-cover"
+        />
+      ) : null}
+    </div>
   );
 }
 
-/** Text-only sub-task row used by the compact and grid detail views. */
-export function CompactRow({ task }: { task: DownloadTask }) {
+function TransferProgress({ percent, label }: { percent: number; label: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <progress className="download-progress min-w-0 flex-1" max={100} value={percent} aria-label={label} />
+      <span aria-hidden="true" className="w-10 text-end text-xs font-medium tabular-nums">
+        {percent.toFixed(0)}%
+      </span>
+    </div>
+  );
+}
+
+function TaskDetails({ task }: { task: DownloadTask }) {
+  if (task.status === "error") {
+    return <p className="mt-1.5 text-xs leading-relaxed [overflow-wrap:anywhere] text-destructive">{phaseLabel(task)}</p>;
+  }
+  if (task.status !== "downloading" && task.status !== "merging") return null;
+
   const percent = progressOf(task);
+  const transfer = task.status === "downloading" && task.phase !== "prepare";
+  const bytes = task.total > 0
+    ? `${formatBytes(task.received)} / ${formatBytes(task.total)}`
+    : task.received > 0 ? formatBytes(task.received) : "";
+  const part = partLabel(task);
+  const meta = [
+    phaseLabel(task),
+    transfer && bytes,
+    transfer && formatSpeed(task.speed),
+    transfer && etaText(task.received, task.total, task.speed),
+  ].filter(Boolean);
 
   return (
-    <motion.div
-      variants={listItem}
-      initial="initial"
-      animate="animate"
-      exit="exit"
-      className="group flex items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5 transition-colors hover:border-border"
-    >
+    <div className="mt-2 space-y-1">
+      {percent > 0 || (transfer && task.total > 0) ? (
+        <TransferProgress
+          percent={percent}
+          label={`${task.title}${part ? ` · ${part}` : ""}的下载进度`}
+        />
+      ) : null}
+      <p className="text-xs leading-relaxed [overflow-wrap:anywhere] text-muted-foreground tabular-nums">{meta.join(" · ")}</p>
+    </div>
+  );
+}
+
+export function TaskRow({ task, nested = false, compact = false }: {
+  task: DownloadTask;
+  nested?: boolean;
+  compact?: boolean;
+}) {
+  const part = partLabel(task);
+  const quality = qualityLabel(task);
+  const title = nested && part ? part : task.title;
+  const meta = [!nested && part, quality].filter(Boolean).join(" · ");
+
+  return (
+    <div className={cn(
+      "flex items-start gap-3 transition-colors sm:gap-4",
+      nested ? "p-2.5 sm:p-3" : "px-3 py-4 hover:bg-muted/35 sm:px-5",
+    )}>
+      {!compact ? <TaskCover task={task} nested={nested} /> : null}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-[12.5px] font-medium">
-            {task.isMulti ? `P${task.page} · ` : ""}
-            {task.part || "视频"}
-          </span>
-          <StatusPill task={task} />
-        </div>
-
-        {hasProgress(task) ? (
-          <div className="mt-1.5 flex items-center gap-2.5">
-            <ProgressBar
-              percent={percent}
-              active={task.status === "downloading"}
-              className="h-1 min-w-0 flex-1"
-            />
-            <span className="shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
-              {isActive(task.status)
-                ? `${percent.toFixed(0)}%${
-                    task.speed > 0 ? ` · ${formatSpeed(task.speed)}` : ""
-                  }`
-                : "已保存"}
-            </span>
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+          <div className="min-w-0 flex-1 basis-32">
+            <p title={title} className={cn("truncate font-semibold", nested ? "text-[13px]" : "text-sm")}>{title}</p>
+            {meta ? <p title={meta} className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p> : null}
           </div>
-        ) : (
-          <p className={cn(
-            "mt-1 text-[10.5px] text-muted-foreground",
-            task.status === "error" ? "[overflow-wrap:anywhere]" : "truncate",
-          )}>
-            {phaseLabel(task)}
-          </p>
-        )}
+          <div className="-my-0.5 flex shrink-0 items-center gap-2 sm:gap-3">
+            <StatusLabel status={task.status} />
+            <TaskActions tasks={[task]} />
+          </div>
+        </div>
+        <TaskDetails task={task} />
       </div>
+    </div>
+  );
+}
 
-      <TaskActions tasks={[task]} />
-    </motion.div>
+export function GroupSummary({ tasks, details }: { tasks: DownloadTask[]; details: React.ReactNode }) {
+  const [front] = tasks;
+  const counts = new Map<TaskStatus, number>();
+  for (const { status } of tasks) counts.set(status, (counts.get(status) ?? 0) + 1);
+  const percent = tasks.reduce((sum, task) => sum + progressOf(task), 0) / tasks.length;
+  const speed = tasks.reduce((sum, task) => sum + (task.speed || 0), 0);
+  const hasTransfer = counts.has("downloading") || counts.has("merging");
+
+  return (
+    <div className="flex items-start gap-3 px-3 py-4 transition-colors hover:bg-muted/35 sm:gap-4 sm:px-5">
+      <TaskCover task={front} nested={false} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+          <div className="min-w-0 flex-1 basis-32">
+            <p title={front.title} className="truncate text-sm font-semibold">{front.title}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+              {Array.from(counts, ([status, count]) => <StatusLabel key={status} status={status} count={count} />)}
+            </div>
+          </div>
+          <div className="-my-0.5 flex shrink-0 items-center gap-2">
+            {details}
+            <TaskActions tasks={tasks} />
+          </div>
+        </div>
+        {hasTransfer && percent > 0 ? (
+          <div className="mt-2 space-y-1">
+            <TransferProgress percent={percent} label={`${front.title}的组内平均下载进度`} />
+            <p className="text-xs text-muted-foreground tabular-nums">
+              平均进度{speed > 0 ? ` · ${formatSpeed(speed)}` : ""}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }

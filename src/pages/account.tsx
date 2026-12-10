@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader, PageShell } from "@/components/common/page";
+import { PageShell } from "@/components/common/page";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -138,17 +138,12 @@ export function AccountPage() {
 
   return (
     <PageShell width="narrow">
-      <PageHeader
-        title="账号"
-        description="登录后可下载 1080P 及以上画质，Cookie 仅保存在本机。"
-      />
-
       {user ? (
         <motion.div
           variants={staggerContainer(0.06, 0.04)}
           initial="initial"
           animate="animate"
-          className="mt-6 space-y-4"
+          className="space-y-4"
         >
           <motion.section
             variants={riseItem}
@@ -237,7 +232,7 @@ export function AccountPage() {
           variants={staggerContainer(0.07, 0.04)}
           initial="initial"
           animate="animate"
-          className="mt-6 grid gap-4 lg:grid-cols-[320px_1fr]"
+          className="grid gap-4 lg:grid-cols-[320px_1fr]"
         >
           <motion.section
             variants={riseItem}

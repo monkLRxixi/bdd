@@ -1,13 +1,17 @@
 import { create } from "zustand";
 
+import { readBackgroundImage, writeBackgroundImage } from "@/lib/background-image";
 import { accentThemes, isAccentId, type AccentId } from "@/lib/themes";
 
 export type ThemeMode = "light" | "dark" | "system";
+export type ParseBackgroundMode = "grid" | "theme" | "image";
 export type ResolvedTheme = "light" | "dark";
 
 const KEY_MODE = "bilidown-theme";
 const KEY_ACCENT = "bilidown-accent";
 const KEY_MOTION = "bilidown-motion";
+const KEY_PARSE_BACKGROUND = "bilidown-parse-background";
+const KEY_PARSE_OPACITY = "bilidown-parse-opacity";
 const KEY_SIDEBAR = "bilidown-sidebar-collapsed";
 
 function read(key: string): string | null {
@@ -62,7 +66,18 @@ function initialMotion(): boolean {
 }
 
 function initialSidebar(): boolean {
-  return read(KEY_SIDEBAR) === "1";
+  return read(KEY_SIDEBAR) !== "0";
+}
+
+function initialParseBackground(): ParseBackgroundMode {
+  const stored = read(KEY_PARSE_BACKGROUND);
+  return stored === "theme" || stored === "image" ? stored : "grid";
+}
+
+function initialParseOpacity(): number {
+  const stored = read(KEY_PARSE_OPACITY);
+  const value = stored === null ? NaN : Number(stored);
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 50;
 }
 
 export interface UiState {
@@ -73,6 +88,9 @@ export interface UiState {
   /** Whether animated transitions are allowed. */
   motion: boolean;
   sidebarCollapsed: boolean;
+  parseBackgroundMode: ParseBackgroundMode;
+  parseBackgroundOpacity: number;
+  parseBackgroundImage: File | null | undefined;
   commandOpen: boolean;
   /** One-shot request to parse a link (raised by the command palette). */
   parseRequest: { text: string; nonce: number } | null;
@@ -82,6 +100,10 @@ export interface UiState {
   setMotion: (motion: boolean) => void;
   toggleMotion: () => void;
   toggleSidebar: () => void;
+  setParseBackgroundMode: (mode: ParseBackgroundMode) => void;
+  setParseBackgroundOpacity: (opacity: number) => void;
+  loadParseBackgroundImage: () => Promise<void>;
+  saveParseBackgroundImage: (image: File | null) => Promise<void>;
   setCommandOpen: (open: boolean) => void;
   requestParse: (text: string) => void;
   clearParseRequest: () => void;
@@ -93,6 +115,8 @@ const boot = {
   accent: initialAccent(),
   motion: initialMotion(),
   sidebarCollapsed: initialSidebar(),
+  parseBackgroundMode: initialParseBackground(),
+  parseBackgroundOpacity: initialParseOpacity(),
 };
 
 function resolve(mode: ThemeMode): ResolvedTheme {
@@ -151,6 +175,9 @@ export const useUiStore = create<UiState>()((set, get) => ({
   accent: boot.accent,
   motion: boot.motion,
   sidebarCollapsed: boot.sidebarCollapsed,
+  parseBackgroundMode: boot.parseBackgroundMode,
+  parseBackgroundOpacity: boot.parseBackgroundOpacity,
+  parseBackgroundImage: undefined,
   commandOpen: false,
   parseRequest: null,
 
@@ -186,6 +213,27 @@ export const useUiStore = create<UiState>()((set, get) => ({
       write(KEY_SIDEBAR, sidebarCollapsed ? "1" : "0");
       return { sidebarCollapsed };
     }),
+
+  setParseBackgroundMode: (parseBackgroundMode) => {
+    write(KEY_PARSE_BACKGROUND, parseBackgroundMode);
+    set({ parseBackgroundMode });
+  },
+
+  setParseBackgroundOpacity: (parseBackgroundOpacity) => {
+    write(KEY_PARSE_OPACITY, String(parseBackgroundOpacity));
+    set({ parseBackgroundOpacity });
+  },
+
+  loadParseBackgroundImage: async () => {
+    if (get().parseBackgroundImage !== undefined) return;
+    const image = await readBackgroundImage().catch(() => undefined);
+    if (get().parseBackgroundImage === undefined) set({ parseBackgroundImage: image ?? null });
+  },
+
+  saveParseBackgroundImage: async (image) => {
+    await writeBackgroundImage(image);
+    set({ parseBackgroundImage: image });
+  },
 
   setCommandOpen: (commandOpen) => set({ commandOpen }),
 

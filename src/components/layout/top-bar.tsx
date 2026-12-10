@@ -80,6 +80,8 @@ export function TopBar() {
   const cycleMode = useUiStore((state) => state.cycleMode);
   const motion = useUiStore((state) => state.motion);
   const toggleMotion = useUiStore((state) => state.toggleMotion);
+  const sidebarCollapsed = useUiStore((state) => state.sidebarCollapsed);
+  const sidebarAction = sidebarCollapsed ? "展开侧栏" : "折叠侧栏";
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const setCommandOpen = useUiStore((state) => state.setCommandOpen);
 
@@ -95,16 +97,18 @@ export function TopBar() {
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="折叠或展开侧栏"
-          title="折叠或展开侧栏"
+          aria-label={sidebarAction}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls="app-sidebar"
+          title={sidebarAction}
           onClick={toggleSidebar}
           className="text-muted-foreground hover:text-foreground"
         >
           <PanelLeft className="size-4" />
         </Button>
-        <span className="truncate text-[13px] font-medium text-muted-foreground">
+        <h1 id="current-page-title" className="truncate text-[13px] font-semibold">
           {titles[pathname] ?? "BiliDown"}
-        </span>
+        </h1>
       </div>
 
       <button

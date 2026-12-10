@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader, PageShell } from "@/components/common/page";
+import { ParseBackgroundSettings } from "@/components/home/parse-background-settings";
+import { PageShell } from "@/components/common/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -68,21 +69,26 @@ const codecOptions = [
 function Section({
   title,
   description,
+  status,
   children,
 }: {
   title: string;
   description?: string;
+  status?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <motion.section variants={riseItem} className="space-y-2.5">
-      <div>
-        <h2 className="text-[13.5px] font-semibold">{title}</h2>
-        {description ? (
-          <p className="mt-0.5 text-[11.5px] text-muted-foreground">
-            {description}
-          </p>
-        ) : null}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-[13.5px] font-semibold">{title}</h2>
+          {description ? (
+            <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+              {description}
+            </p>
+          ) : null}
+        </div>
+        {status}
       </div>
       <div className="surface-card divide-y divide-border/60 overflow-hidden">
         {children}
@@ -291,41 +297,11 @@ export function SettingsPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        title="设置"
-        description="所有修改会自动保存，配置仅保存在本机。"
-        badge={
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] text-muted-foreground",
-              saveState === "error" && "bg-destructive/10 text-destructive",
-            )}
-          >
-            {saveState === "saving" || saveState === "pending" ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : saveState === "error" ? (
-              <TriangleAlert className="size-3" />
-            ) : (
-              <CheckCircle2 className="size-3 text-primary" />
-            )}
-            {saveState === "pending"
-              ? "待保存…"
-              : saveState === "saving"
-                ? "保存中…"
-                : saveState === "saved"
-                  ? "已自动保存"
-                  : saveState === "error"
-                    ? saveError || "保存失败"
-                    : "自动保存已开启"}
-          </span>
-        }
-      />
-
       <motion.div
         variants={staggerContainer(0.06, 0.04)}
         initial="initial"
         animate="animate"
-        className="mt-6 space-y-6"
+        className="space-y-6"
       >
         <Section title="外观" description="主题、配色与动画效果。">
           <Row title="主题模式" description="跟随系统会随系统外观自动切换。">
@@ -374,6 +350,10 @@ export function SettingsPage() {
             />
           </Row>
 
+          <Row stacked title="解析视频背景" description="主题网格和纯色随外观变化，自定义图片仅保存在本机。">
+            <ParseBackgroundSettings />
+          </Row>
+
           <Row title="紧凑侧栏" description="只显示图标，为内容让出更多空间。">
             <Switch
               checked={sidebarCollapsed}
@@ -382,7 +362,31 @@ export function SettingsPage() {
           </Row>
         </Section>
 
-        <Section title="下载" description="目录、并发与默认画质。">
+        <Section
+          title="下载"
+          description="目录、并发与默认画质。"
+          status={
+            <span
+              role="status"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground",
+                saveState === "error" && "bg-destructive/10 text-destructive",
+              )}
+            >
+              {saveState === "pending" || saveState === "saving" ? (
+                <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+              ) : saveState === "error" ? (
+                <TriangleAlert aria-hidden="true" className="size-3" />
+              ) : (
+                <CheckCircle2 aria-hidden="true" className="size-3" />
+              )}
+              {saveState === "pending" ? "待保存…" :
+                saveState === "saving" ? "保存中…" :
+                saveState === "error" ? saveError || "保存失败" :
+                saveState === "saved" ? "已自动保存" : "自动保存"}
+            </span>
+          }
+        >
           <Row
             stacked
             title="下载目录"

@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 
-import { PageHeader, PageShell } from "@/components/common/page";
+import { PageShell } from "@/components/common/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { riseItem, staggerContainer } from "@/lib/motion";
@@ -116,13 +116,11 @@ function LinkRow({
 export function AboutPage() {
   return (
     <PageShell>
-      <PageHeader title="关于" description="应用信息、技术栈与开源致谢。" />
-
       <motion.div
         variants={staggerContainer(0.06, 0.04)}
         initial="initial"
         animate="animate"
-        className="mt-6 space-y-4"
+        className="space-y-4"
       >
         <motion.section variants={riseItem} className="surface-card p-5 sm:p-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center">

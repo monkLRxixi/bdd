@@ -1,3 +1,4 @@
+import { ParseBackground } from "@/components/home/parse-background";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
@@ -49,6 +50,7 @@ function ParsingSkeleton() {
 
 export function HomePage() {
   const navigate = useNavigate();
+  const hasImageBackground = useUiStore((state) => state.parseBackgroundMode === "image" && Boolean(state.parseBackgroundImage));
 
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -350,47 +352,15 @@ export function HomePage() {
   };
 
   return (
-    <div className="relative min-h-full w-full">
-      {/* Ambient backdrop, only meaningful on the empty state. */}
-      <div
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-x-0 top-0 h-[460px] transition-opacity duration-500",
-          video ? "opacity-40" : "opacity-100",
-        )}
-      >
-        <div className="hero-backdrop absolute inset-0" />
-        <div className="animate-blob absolute -top-28 left-1/2 size-[460px] -translate-x-1/2 rounded-full bg-primary/12 blur-3xl" />
-      </div>
-
+    <ParseBackground className="min-h-full w-full">
       <div
         className={cn(
-          "relative mx-auto flex w-full max-w-[1080px] flex-col px-6 sm:px-8",
+          "mx-auto flex w-full max-w-[1080px] flex-col px-6 sm:px-8",
           video
             ? "pt-7 pb-16"
             : "min-h-[calc(100vh-44px)] justify-center pt-10 pb-16",
         )}
       >
-        <AnimatePresence initial={false}>
-          {!video ? (
-            <motion.div
-              key="hero-heading"
-              variants={riseItem}
-              initial="initial"
-              animate="animate"
-              exit="exit"
-              className="mx-auto mb-6 w-full max-w-[680px] text-center"
-            >
-              <h1 className="text-[28px] leading-tight font-semibold tracking-tight sm:text-[32px]">
-                下载哔哩哔哩视频
-              </h1>
-              <p className="mt-2.5 text-[13.5px] text-muted-foreground">
-                粘贴链接，选择分 P 与画质，其余交给 BiliDown
-              </p>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
-
         <div className="mx-auto w-full max-w-[680px]">
           <SearchBar
             value={input}
@@ -420,7 +390,10 @@ export function HomePage() {
               initial="initial"
               animate="animate"
               exit="exit"
-              className="mx-auto w-full max-w-[680px]"
+              className={cn(
+                "mx-auto w-full max-w-[680px]",
+                hasImageBackground && "surface-card mt-3 px-4 pb-4",
+              )}
             >
               <motion.div
                 variants={riseItem}
@@ -429,7 +402,7 @@ export function HomePage() {
                 {hints.map((hint) => (
                   <span
                     key={hint.text}
-                    className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground/80"
+                    className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground"
                   >
                     {hint.icon}
                     {hint.text}
@@ -489,6 +462,6 @@ export function HomePage() {
           </motion.section>
         ) : null}
       </div>
-    </div>
+    </ParseBackground>
   );
 }
